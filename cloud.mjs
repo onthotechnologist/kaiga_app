@@ -164,6 +164,12 @@ async function main() {
     auth: { detectSessionInUrl: false, storageKey: 'kaiga.supabase.' + new URL(url).host }
   });
   ui('cloud-panel').hidden = false;
+  if (config.mailReady === false) {
+    ui('cloud-login').hidden = true;
+    ui('cloud-state').textContent = 'Локальный режим';
+    notice('Облачное сохранение ждёт настройки почты. Пока данные сохраняются в этом браузере.');
+    return;
+  }
   window.KAIGA_CLOUD_CAPTURE = state => {
     if (!sync) return false;
     app.rememberView();

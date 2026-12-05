@@ -7,6 +7,6 @@
 1. Примените `001_player_saves.sql` в SQL Editor выбранного проекта Supabase.
 2. В Supabase Auth включите Email и разместите `{{ .Token }}` в шаблоне Magic Link. Подключите SMTP и добавьте подтверждённые адреса игроков либо включите открытую регистрацию по согласованию.
 3. В `kaiga-config.js` заполните `supabaseUrl` и `supabasePublishableKey` (ключ `sb_publishable_`). Административные ключи, пароли и экспорты игроков в репозиторий не добавляйте. `allowSignup: false` требует предварительно созданных аккаунтов и не заменяет ограничение регистрации в самом Supabase.
-4. В `index.html` добавьте HTTPS origin проекта в `connect-src` сразу после `'self'`. После публикации проверьте вход по коду, одновременные правки на двух устройствах и изоляцию аккаунтов.
+4. После настройки SMTP и шаблона с `{{ .Token }}` установите `mailReady: true` в `kaiga-config.js`. В `index.html` добавьте HTTPS origin проекта в `connect-src` сразу после `'self'`. После публикации проверьте вход по коду, одновременные правки на двух устройствах и изоляцию аккаунтов.
 
 [Документация Supabase по входу по почте](https://supabase.com/docs/guides/auth/auth-email-passwordless)

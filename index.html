@@ -115,13 +115,13 @@ body:has(#undoBar:not([hidden])) #toast{bottom:76px}
 <p id="cloud-message" role="status">Без входа кампания хранится в этом браузере.</p>
 <form id="cloud-login" class="cloud-form" hidden>
 <label>Логин<input name="login" required autocomplete="username" minlength="3" maxlength="32"></label>
-<label>Пароль<input name="password" type="password" required autocomplete="current-password"></label>
+<label>Пароль<input name="password" type="password" autocomplete="current-password"></label>
 <button type="submit">Войти</button>
 </form>
 <form id="cloud-redeem" class="cloud-form" hidden>
 <p id="cloud-invite-label"></p>
-<label>Новый пароль<input name="password" type="password" minlength="12" maxlength="128" required autocomplete="new-password"></label>
-<label>Повтори пароль<input name="repeat" type="password" minlength="12" maxlength="128" required autocomplete="new-password"></label>
+<label>Новый пароль<input name="password" type="password" autocomplete="new-password"></label>
+<label>Повтори пароль<input name="repeat" type="password" autocomplete="new-password"></label>
 <button type="submit" class="primary">Установить пароль</button>
 </form>
 <div id="cloud-account" hidden>

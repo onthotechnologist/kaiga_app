@@ -8,7 +8,7 @@ const notice = message => { ui('cloud-message').textContent = message; };
 const messages = {
   rate_limited: 'Слишком много попыток. Попробуй позже.',
   link_invalid: 'Ссылка истекла или уже использована. Попроси ведущего выдать новую.',
-  password_length: 'Пароль должен содержать минимум 12 символов и занимать до 256 байт.',
+  password_required: 'Введи пароль.',
   login_failed: 'Логин или пароль неверен.',
   session_required: 'Нужно войти снова.',
   unsupported_browser: 'Для синхронизации открой сайт в актуальном браузере по HTTPS.',
@@ -231,7 +231,7 @@ async function main() {
       ui('cloud-state').textContent=link.kind==='reset'?'Сброс пароля':'Приглашение';
       ui('cloud-invite-label').textContent='Аккаунт: '+link.login;
       ui('cloud-redeem').hidden=false;
-      notice('Выбери пароль длиной от 12 символов.');
+      notice('Задай пароль.');
     } catch(error) { openLogin(messages[error.code]||'Не удалось проверить ссылку. Открой её ещё раз.'); }
     return;
   }

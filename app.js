@@ -55,19 +55,59 @@ function clearDeedUndo(person) {
 }
 
 // Keep the legacy sea data in version 1 saves for round-trip export.
+function record(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+function restoreDefaults(defaults, source) {
+    return Object.fromEntries(Object.entries(defaults).map(([field, fallback])=>{
+        const current=source[field];
+        if(typeof fallback==='string')return [field,typeof current==='string'?current:fallback];
+        if(typeof fallback==='number')return [field,typeof current==='number'&&Number.isFinite(current)?current:fallback];
+        if(typeof fallback==='boolean')return [field,typeof current==='boolean'?current:fallback];
+        return [field,fallback];
+    }));
+}
+function importItems(items) {
+    return items.map(item=>{
+        if(!record(item)||typeof item.name!=='string'||!Number.isFinite(item.slots)||item.slots<0) {
+            throw new Error('В файле есть повреждённые записи инвентаря.');
+        }
+        const entry={name:item.name,slots:item.slots,notes:typeof item.notes==='string'?item.notes:''};
+        if(typeof item.weaponDamage==='string')entry.weaponDamage=item.weaponDamage;
+        if(Number.isInteger(item.charges)&&item.charges>=0)entry.charges=item.charges;
+        else if(item.charges===null)entry.charges=null;
+        return entry;
+    });
+}
 function load(value) {
-    const base = initial();
-    if (value?.version !== 1 || !Array.isArray(value.people) ||
-        !Array.isArray(value.ship?.cargo) || !Array.isArray(value.ship?.damage) || !Array.isArray(value.sea?.log) || !value.crew ||
-        value.people.some(p => !Array.isArray(p?.gear) || !Array.isArray(p.choices) || !Array.isArray(p.powers) || !p.deeds)) {
+    const base=initial();
+    if(value?.version!==1||!Array.isArray(value.people)||!Array.isArray(value.ship?.cargo)||
+        !Array.isArray(value.ship.damage)||!record(value.crew)||!Array.isArray(value.sea?.log)||
+        value.people.some(p=>!Array.isArray(p?.gear)||!Array.isArray(p.choices)||!Array.isArray(p.powers)||!record(p.deeds))) {
         throw new Error('Выберите файл экспорта из Кайги.');
     }
-    const items = [...value.ship.cargo,...value.people.flatMap(p=>p.gear)];
-    if (items.some(i=>!i || typeof i.name!=='string' || typeof i.slots!=='number')) throw new Error('В файле есть повреждённые записи инвентаря.');
-    return {...base,people:value.people.map(p=>({...character(),...p})),
-        active:Math.max(0,Math.min(value.people.length-1,Math.trunc(Number(value.active)||0))),
-        ship:{...base.ship,...value.ship},crew:{...base.crew,...value.crew},sea:{...base.sea,...value.sea}};
+    const people=value.people.map(p=>{
+        const c=restoreDefaults(character(),p);
+        c.gear=importItems(p.gear);
+        c.choices=[0,1].map(i=>typeof p.choices[i]==='string'?p.choices[i]:'');
+        c.powers=[...new Set(p.powers.filter(i=>Number.isInteger(i)&&i>=0&&i<5))];
+        c.deeds=Object.fromEntries(Object.entries(p.deeds).filter(([key,status])=>key!=='__proto__'&&['active','done'].includes(status)));
+        if(c.kind!=='Кайга'&&c.kind!=='Cairn 2e')c.kind='Кайга';
+        if(c.kind==='Кайга'&&c.background&&!Object.hasOwn(data.backgrounds,c.background))c.background='';
+        if(c.kind==='Cairn 2e'&&c.background&&!names2e.includes(c.background))c.background='';
+        if(c.origin&&!Object.hasOwn(data.names,c.origin))c.origin='';
+        if(c.saga&&!Object.hasOwn(data.sagas,c.saga))c.saga='';
+        if(c.path&&!Object.hasOwn(data.paths,c.path))c.path='';
+        return c;
+    });
+    const ship={...restoreDefaults(base.ship,value.ship),cargo:importItems(value.ship.cargo),damage:value.ship.damage.filter(x=>typeof x==='string')};
+    const crew=restoreDefaults(base.crew,value.crew);
+    if(!Object.hasOwn(data.crew,crew.type))crew.type=base.crew.type;
+    const sea={...restoreDefaults(base.sea,value.sea),log:value.sea.log.filter(record).map(x=>({title:String(x.title??''),text:String(x.text??'')}))};
+    const active=Math.max(0,Math.min(people.length-1,Number.isSafeInteger(value.active)?value.active:0));
+    return {version:1,people,active,ship,crew,sea};
 }
+
 function save() {
     if(window.KAIGA_CLOUD_CAPTURE?.(state))return;
     try { localStorage.setItem(key,JSON.stringify(state)); }
@@ -269,7 +309,7 @@ function people() {
     ${active.length?active.map(d=>`<div class="rule"><p>${esc(d.text)}</p><div class="row">${button(`Выполнить · +${d.cost} Р`,'finishDeed',d.text,true)}${button('Снять цель','toggleDeed',d.text)}</div></div>`).join(''):'<p class="muted">Нет активных деяний.</p>'}
     <details id="deed-catalog" class="rule"><summary>${c.saga?'Каталог деяний':'Выбрать Сагу'}</summary>
     ${select('Мотив',p+'.saga',['',...Object.keys(data.sagas)])}
-
+    
     ${[1,4,30].map((points,i)=>deeds.length?`<details id="deeds-${points}" class="rule"><summary>${['Малые деяния','Большие деяния','Кульминация'][i]} <small>+ ${points} Р</small></summary>${deeds.filter(d=>d.cost===points).map(d=>`<div class="rule"><p>${esc(d.text)}</p>${c.deeds[d.text]==='done'?'<small>Выполнено</small>':c.deeds[d.text]==='active'?'<small>Активное деяние</small>':button('Выбрать цель','toggleDeed',d.text)}</div>`).join('')}</details>`:'').join('')}
     <p>${rulesLink('Саги','Правила Саг')}</p></details>`)}
     ${card('Путь Отмеченного',`

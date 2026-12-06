@@ -1,248 +1,252 @@
 import { createSync } from './sync.mjs';
 
 const ui = id => document.getElementById(id);
-
-let app;
-let config;
+let app, apiBase, browserKey, session, sync, unlock;
+let invite = '', persistenceFailed = false, connecting = false;
+let generation = 0;
 const notice = message => { ui('cloud-message').textContent = message; };
-let client, owner = null, connected = false, sync = null, endLock, ticket = 0, lockRequest = false, persistFailed = false;
-let account = null;
+const messages = {
+  rate_limited: 'Слишком много попыток. Попробуй позже.',
+  link_invalid: 'Ссылка истекла или уже использована. Попроси ведущего выдать новую.',
+  password_length: 'Пароль должен содержать минимум 12 символов и занимать до 256 байт.',
+  login_failed: 'Логин или пароль неверен.',
+  session_required: 'Нужно войти снова.',
+  unsupported_browser: 'Для синхронизации открой сайт в актуальном браузере по HTTPS.',
+  save_too_large: 'Сохранение больше 512 КиБ. Экспортируй JSON и освободи место.',
+  invalid_campaign: 'Сервер отклонил формат кампании. Экспортируй JSON для проверки.'
+};
+
+async function request(path, { method = 'GET', payload, authenticated = false } = {}) {
+  const headers = {};
+  if (payload !== undefined) headers['Content-Type'] = 'application/json';
+  if (authenticated && session) headers.Authorization = 'Bearer ' + session.token;
+  const response = await fetch(apiBase + path,{
+    method, headers, body:payload===undefined?undefined:JSON.stringify(payload),
+    credentials:'omit', cache:'no-store', signal:AbortSignal.timeout(12000)
+  });
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(Error(result.error),{ code:result.error,status:response.status });
+  return result;
+}
 
 function download(data, filename) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download=filename;
   link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
 
 function show(status, record, error) {
-  ui('cloud-conflict').hidden = status !== 'conflict';
-  if (status === 'conflict') ui('cloud-panel').open = true;
-  ui('cloud-backup').hidden = !(record?.conflict || record?.backup);
-  ui('cloud-copy-guest').hidden = !(status === 'synced' && record.revision === 0 && record.snapshot === null && app.hasGuest());
-  ui('cloud-retry').hidden = status !== 'error' && status !== 'locked';
-  const details = {
-    syncing: 'Проверяем облачное сохранение…',
-    synced: record?.revision ? 'Сохранено в облаке' : 'Облако готово к первому сохранению',
-    queued: 'Изменения ждут отправки',
-    conflict: 'Два устройства изменили кампанию. Выбери версию.',
-    locked: 'Кампания открыта в другой вкладке. Закрой её и повтори.',
-    error: error?.code === '22023'
-      ? 'Кампания не прошла проверку или превышает лимит 512 КиБ. Экспортируй JSON перед закрытием.'
-      : 'Не удалось связаться с облаком. Можно продолжать на этом устройстве.'
-  };
-  notice(details[status] + (persistFailed ? ' Локальная запись недоступна. Экспортируй JSON.' : ''));
-  ui('cloud-state').textContent = {
-    syncing: 'Синхронизация', synced: 'Облако', queued: 'Ожидает отправки',
-    conflict: 'Две версии', error: 'Ошибка связи', locked: 'Другая вкладка'
+  const conflict = status==='conflict';
+  ui('cloud-conflict').hidden=!conflict;
+  if (conflict) ui('cloud-panel').open=true;
+  ui('cloud-backup').hidden=!(record?.conflict||record?.backup);
+  ui('cloud-retry').hidden=status!=='error'&&status!=='locked';
+  ui('cloud-copy-guest').hidden=!(status==='synced'&&record.revision===0&&record.snapshot===null&&app.hasGuest());
+  ui('cloud-state').textContent={
+    syncing:'Синхронизация',synced:'Сервер',queued:'Ожидает отправки',conflict:'Две версии',error:'Нет синхронизации',locked:'Другая вкладка'
   }[status];
+  const text={
+    syncing:'Проверяем сохранение…',
+    synced:record?.revision?'Сохранено на сервере.':'Сервер готов к первому сохранению.',
+    queued:'Изменения ждут отправки.',
+    conflict:'Другой лист уже сохранил изменения. Выбери версию.',
+    error:messages[error?.code]||'Сервер недоступен. Можно продолжать на этом устройстве.',
+    locked:'Сохранение уже открыто в другой вкладке. Закрой её и повтори.'
+  }[status];
+  notice(text+(persistenceFailed?' Браузер не смог записать локальную копию. Скачай JSON.':''));
 }
 
-function detach() {
-  ticket++;
-  lockRequest = false;
+function storeSession(value) {
+  try {
+    if(value) sessionStorage.setItem(browserKey,JSON.stringify(value));
+    else sessionStorage.removeItem(browserKey);
+  } catch { /* The current tab can still hold a session in memory. */ }
+}
+
+function openLogin(message) {
+  generation++;
+  const hadSync=Boolean(sync);
   sync?.close();
-  sync = null;
-  endLock?.();
-  endLock = null;
-  if (connected) app.useGuest();
-  connected = false;
-  owner = null;
+  sync=null;
+  unlock?.();
+  unlock=null;
+  connecting=false;
+  session=null;
+  storeSession(null);
+  if(hadSync)app.useGuest();
+  ui('cloud-account').hidden=true;
+  ui('cloud-redeem').hidden=true;
+  ui('cloud-login').hidden=false;
+  ui('cloud-state').textContent='Вход';
+  notice(message);
 }
 
-function startSync(user) {
-  const cacheKey = 'kaiga.cloud.v1.' + new URL(config.supabaseUrl).host + '.' + user.id;
-  persistFailed = false;
+function startSync(account) {
+  const cacheKey=browserKey+'.'+account.user.id;
+  persistenceFailed=false;
   app.useAccount(cacheKey);
-  connected = true;
-  sync = createSync({
-    api: {
-      async read() {
-        const { data, error } = await client.from('kaiga_player_saves')
-          .select('state,revision').eq('user_id', user.id).maybeSingle();
-        if (error) throw error;
-        return data || { state: null, revision: 0 };
-      },
-      async write(pending) {
-        const { data, error } = await client.rpc('kaiga_save', {
-          p_expected_revision: pending.revision, p_state: pending.snapshot, p_write_id: pending.id
-        });
-        if (error) throw error;
-        return data;
-      }
+  sync=createSync({
+    api:{
+      read:()=>request('/api/save',{authenticated:true}),
+      write:packet=>request('/api/save',{method:'PUT',payload:packet,authenticated:true})
     },
     read() {
-      try { return JSON.parse(localStorage.getItem(cacheKey)); }
-      catch { persistFailed = true; return null; }
+      try { return JSON.parse(localStorage.getItem(cacheKey)); } catch { persistenceFailed=true; return null; }
     },
     write(record) {
-      try { localStorage.setItem(cacheKey, JSON.stringify(record)); }
-      catch { persistFailed = true; }
+      try { localStorage.setItem(cacheKey,JSON.stringify(record)); } catch { persistenceFailed=true; }
     },
-    apply: app.applyCloud,
-    validate: app.validate,
-    isEmpty: app.isEmpty,
-    uuid: () => crypto.randomUUID(),
-    onStatus: show
+    apply:app.applyCloud,
+    validate:app.validate,
+    isEmpty:app.isEmpty,
+    uuid:()=>crypto.randomUUID(),
+    onStatus(status,record,error) {
+      if(error?.status===401) {
+        openLogin('Сессия истекла. Войди снова, чтобы отправить сохранённые на устройстве изменения.');
+        return;
+      }
+      show(status,record,error);
+    }
   });
   sync.start();
 }
 
-async function attach(session, retry = false) {
-  const user = session?.user ?? null;
-  if (!retry && owner === (user?.id ?? null) && (sync || lockRequest || !user)) return;
-  if (!retry || owner !== user?.id) detach();
-  account = user;
-  ui('cloud-login').hidden = Boolean(user);
-  ui('cloud-account').hidden = !user;
-  ui('cloud-email-label').textContent = user?.email || '';
-  if (!user) {
-    notice('Без входа кампания хранится в этом браузере.');
-    ui('cloud-state').textContent = 'Вход';
-    ui('cloud-code').hidden = true;
-    return;
-  }
-  owner = user.id;
-  if (!navigator.locks) {
-    // Older browsers can still edit the guest campaign.
-    notice('Для облачного сохранения открой Кайгу в актуальном браузере.');
-    ui('cloud-state').textContent = 'Нужен новый браузер';
-    return;
-  }
-  const current = ++ticket;
-  lockRequest = true;
+async function attach(account) {
+  if(connecting||sync)return;
+  session=account;
+  storeSession(account);
+  ui('cloud-login').hidden=true;
+  ui('cloud-redeem').hidden=true;
+  ui('cloud-account').hidden=false;
+  ui('cloud-user').textContent=account.user.login;
+  if(!navigator.locks) return show('error',null,{code:'unsupported_browser'});
+  const current=++generation;
+  connecting=true;
   try {
-    await navigator.locks.request('kaiga-cloud:' + new URL(config.supabaseUrl).host + ':' + user.id, { ifAvailable: true }, async lock => {
-      if (current !== ticket) return;
-      lockRequest = false;
-      if (!lock) return show('locked');
-      try {
-        await new Promise(resolve => {
-          endLock = resolve;
-          startSync(user);
-        });
-      } catch {
-        if (current === ticket) {
-          sync?.close();
-          sync = null;
-          if (connected) app.useGuest();
-          connected = false;
-          endLock = null;
-          show('error');
-        }
-      }
+    await navigator.locks.request(browserKey+':'+account.user.id,{ifAvailable:true},async lock=>{
+      if(current!==generation)return;
+      connecting=false;
+      if(!lock)return show('locked');
+      await new Promise(resolve=>{
+        unlock=resolve;
+        startSync(account);
+      });
     });
   } catch {
-    if (current === ticket) {
-      lockRequest = false;
+    if(current===generation) {
+      if(sync) { sync.close(); sync=null; app.useGuest(); }
+      connecting=false;
+      unlock=null;
       show('error');
     }
   }
 }
 
 async function submit(form, handler) {
-  const button = form.querySelector('button[type="submit"]');
-  button.disabled = true;
+  const button=form.querySelector('button[type="submit"]');
+  button.disabled=true;
   try { await handler(new FormData(form)); }
-  finally { button.disabled = false; }
+  catch(error) { notice(messages[error.code]||'Не удалось связаться с сервером. Попробуй ещё раз.'); }
+  finally { button.disabled=false; }
 }
 
-let emailForCode = '';
 async function main() {
-  app = window.KAIGA_APP;
-  config = window.KAIGA_CONFIG || {};
-  const url = config.supabaseUrl?.trim();
-  const key = config.supabasePublishableKey?.trim();
-  if (!url || !key) return;
-  if (new URL(url).protocol !== 'https:' || !key.startsWith('sb_publishable_')) {
-    throw new Error('В настройках ожидаются HTTPS URL и ключ sb_publishable_.');
-  }
-  const { createClient } = await import('./supabase-client.mjs');
-  client = createClient(url, key, {
-    auth: { detectSessionInUrl: false, storageKey: 'kaiga.supabase.' + new URL(url).host }
-  });
-  ui('cloud-panel').hidden = false;
-  if (config.mailReady === false) {
-    ui('cloud-login').hidden = true;
-    ui('cloud-state').textContent = 'Локальный режим';
-    notice('Облачное сохранение ждёт настройки почты. Пока данные сохраняются в этом браузере.');
-    return;
-  }
-  window.KAIGA_CLOUD_CAPTURE = state => {
-    if (!sync) return false;
+  app=window.KAIGA_APP;
+  const config=window.KAIGA_CONFIG?.apiBase;
+  if(!config)return;
+  apiBase=new URL(config).origin;
+  browserKey='kaiga.vps.session.v1:'+location.pathname+':'+apiBase;
+  ui('cloud-panel').hidden=false;
+  window.KAIGA_CLOUD_CAPTURE=state=>{
+    if(!sync)return false;
     app.rememberView();
     sync.change(state);
     return true;
   };
 
-  ui('cloud-login').onsubmit = event => {
+  ui('cloud-login').onsubmit=event=>{
     event.preventDefault();
-    submit(event.currentTarget, async form => {
-      const email = String(form.get('email')).trim();
-      try {
-        const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: config.allowSignup === true } });
-        if (error) throw error;
-        emailForCode = email;
-        ui('cloud-code').hidden = false;
-        ui('cloud-code').elements.namedItem('token').focus();
-        notice('Введи код из письма. Если он не пришёл, проверь «Спам».');
-      } catch { notice('Не удалось отправить код. Проверь адрес, приглашение или повтори позже.'); }
+    const form=event.currentTarget;
+    submit(form,async data=>{
+      const account=await request('/api/login',{method:'POST',payload:{login:data.get('login'),password:data.get('password')}});
+      form.reset();
+      attach(account);
     });
   };
-  ui('cloud-code').onsubmit = event => {
+  ui('cloud-redeem').onsubmit=event=>{
     event.preventDefault();
-    submit(event.currentTarget, async form => {
-      try {
-        const token = String(form.get('token')).trim();
-        const { data, error } = await client.auth.verifyOtp({ email: emailForCode, token, type: 'email' });
-        if (error) throw error;
-        ui('cloud-code').reset();
-        ui('cloud-code').hidden = true;
-        attach(data.session);
-      } catch { notice('Код неверный или истёк. Проверь его или запроси новый.'); }
+    const form=event.currentTarget;
+    submit(form,async data=>{
+      if(data.get('password')!==data.get('repeat'))return notice('Пароли не совпадают.');
+      const account=await request('/api/redeem',{method:'POST',payload:{code:invite,password:data.get('password')}});
+      invite='';
+      form.reset();
+      attach(account);
     });
   };
-  ui('cloud-signout').onclick = async () => {
-    await sync?.refresh();
-    const { error } = await client.auth.signOut({ scope: 'local' });
-    if (error) return notice('Не удалось выйти. Повтори попытку.');
-    attach(null);
+  ui('cloud-retry').onclick=()=>sync?sync.refresh():session&&attach(session);
+  ui('cloud-signout').onclick=async()=>{
+    ui('cloud-signout').disabled=true;
+    try {
+      await sync?.refresh();
+      if(session)await request('/api/logout',{method:'POST',authenticated:true});
+      openLogin('Ты вышел. Гостевой режим хранится в этом браузере.');
+    } catch(error) {
+      if(error.status===401)openLogin('Сессия уже завершена.');
+      else notice('Выход не подтверждён сервером. Повтори при подключении к сети.');
+    } finally {ui('cloud-signout').disabled=false;}
   };
-  ui('cloud-retry').onclick = () => sync ? sync.refresh() : account && attach({ user: account }, true);
-  ui('cloud-copy-guest').onclick = () => {
-    if (!sync || !app.hasGuest()) return;
-    if (confirm('Перенести кампанию из локального режима в этот аккаунт?')) {
-      const guest = app.readGuest();
+  ui('cloud-copy-guest').onclick=()=>{
+    if(!sync||!app.hasGuest())return;
+    if(confirm('Перенести локальную кампанию в этот аккаунт?')) {
+      const guest=app.readGuest();
       app.applyCloud(guest);
       sync.change(guest);
       sync.refresh();
     }
   };
-  ui('cloud-use-remote').onclick = () => sync?.resolve('remote');
-  ui('cloud-use-local').onclick = () => sync?.resolve('local');
-  ui('cloud-backup').onclick = () => {
-    const copies = sync?.copies();
-    if (copies) {
-      download(copies, 'kaiga-conflict-backup.json');
-      notice('Копии скачаны. Для импорта отдельной версии сохрани поле local или cloud как отдельный JSON.');
-    }
+  ui('cloud-use-remote').onclick=()=>sync?.resolve('remote');
+  ui('cloud-use-local').onclick=()=>sync?.resolve('local');
+  ui('cloud-backup').onclick=()=>{
+    const copies=sync?.copies();
+    if(!copies)return;
+    if(copies.local)download(copies.local,'kaiga-local.json');
+    if(copies.cloud)download(copies.cloud,'kaiga-server.json');
   };
-  window.addEventListener('online', () => sync?.refresh());
-  window.addEventListener('focus', () => sync?.refresh());
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') sync?.refresh();
+  window.addEventListener('online',()=>sync?.refresh());
+  window.addEventListener('focus',()=>sync?.refresh());
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState==='visible')sync?.refresh();
   });
-  // Leave the SDK callback before making requests with the client.
-  client.auth.onAuthStateChange((_event, session) => setTimeout(() => attach(session), 0));
+
+  invite=location.hash.match(/^#invite=([A-Za-z0-9_-]{43})$/)?.[1]||'';
+  if(invite) {
+    history.replaceState(null,'',location.pathname+location.search);
+    ui('cloud-panel').open=true;
+    try {
+      const link=await request('/api/link',{method:'POST',payload:{code:invite}});
+      ui('cloud-state').textContent=link.kind==='reset'?'Сброс пароля':'Приглашение';
+      ui('cloud-invite-label').textContent='Аккаунт: '+link.login;
+      ui('cloud-redeem').hidden=false;
+      notice('Выбери пароль длиной от 12 символов.');
+    } catch(error) { openLogin(messages[error.code]||'Не удалось проверить ссылку. Открой её ещё раз.'); }
+    return;
+  }
+  let saved=null;
+  try { saved=JSON.parse(sessionStorage.getItem(browserKey)); } catch {}
+  if(saved?.user?.id&&saved?.token&&saved?.expires>Date.now()) attach(saved);
+  else openLogin('Войди, чтобы сохранить прогресс между устройствами.');
 }
 
-function boot() { main().catch(() => {
-  ui('cloud-panel').hidden = false;
-  ui('cloud-login').hidden = true;
-  ui('cloud-state').textContent = 'Облако недоступно';
-  notice('Проверь настройки синхронизации. Локальный режим доступен.');
-}); }
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
+function boot() {
+  main().catch(()=>{
+    ui('cloud-panel').hidden=false;
+    ui('cloud-state').textContent='Локальный режим';
+    notice('Не удалось запустить синхронизацию. Лист доступен в этом браузере.');
+  });
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});
 else boot();

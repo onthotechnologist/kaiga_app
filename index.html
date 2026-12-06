@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://yrwufdmjfvypasdyeejy.supabase.co; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://kaiga-api.kaiga-api-73743.workers.dev; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Кайга · Журнал кампании</title>
 <style>
@@ -113,21 +113,24 @@ body:has(#undoBar:not([hidden])) #toast{bottom:76px}
 <details id="cloud-panel" class="cloud-panel" hidden>
 <summary>Сохранение · <span id="cloud-state">Вход</span></summary>
 <p id="cloud-message" role="status">Без входа кампания хранится в этом браузере.</p>
-<form id="cloud-login" class="cloud-form">
-<label>Почта<input name="email" type="email" required autocomplete="email" maxlength="254"></label>
-<button type="submit">Получить код</button>
+<form id="cloud-login" class="cloud-form" hidden>
+<label>Логин<input name="login" required autocomplete="username" minlength="3" maxlength="32"></label>
+<label>Пароль<input name="password" type="password" required autocomplete="current-password"></label>
+<button type="submit">Войти</button>
 </form>
-<form id="cloud-code" class="cloud-form" hidden>
-<label>Код из письма<input name="token" inputmode="numeric" pattern="[0-9]{6,10}" required autocomplete="one-time-code"></label>
-<button type="submit" class="primary">Войти</button>
+<form id="cloud-redeem" class="cloud-form" hidden>
+<p id="cloud-invite-label"></p>
+<label>Новый пароль<input name="password" type="password" minlength="12" maxlength="128" required autocomplete="new-password"></label>
+<label>Повтори пароль<input name="repeat" type="password" minlength="12" maxlength="128" required autocomplete="new-password"></label>
+<button type="submit" class="primary">Установить пароль</button>
 </form>
 <div id="cloud-account" hidden>
-<p id="cloud-email-label"></p>
+<p id="cloud-user"></p>
 <div class="row"><button id="cloud-copy-guest" hidden>Перенести локальную кампанию</button>
 <button id="cloud-retry" hidden>Повторить синхронизацию</button>
 <button id="cloud-backup" hidden>Скачать обе версии</button>
 <button id="cloud-signout">Выйти</button></div>
-<div id="cloud-conflict" class="row" hidden><button id="cloud-use-remote">Открыть облачную</button>
+<div id="cloud-conflict" class="row" hidden><button id="cloud-use-remote">Открыть серверную версию</button>
 <button id="cloud-use-local" class="primary">Сохранить эту версию</button></div>
 </div>
 </details>

@@ -8,13 +8,93 @@ const names2e = 'Aurifex|Barber-Surgeon|Beast Handler|Bonekeeper|Cutpurse|Fieldw
 const cairn = 'https://cairnrpg.com/second-edition/';
 const critical = ['Повреждение такелажа','Повреждение руля','Повреждение трюма','Пробоина','Разрушение мачты','Разрушение конструкции'];
 const costs = [4,8,12,16,20];
-const character = () => ({name:'',origin:'',kind:'Кайга',background:'',str:10,dex:10,wil:10,hp:3,maxHp:3,age:30,coins:0,fatigue:0,capacity:10,gear:[],notes:'',choices:['',''],path:'',powerNotes:'',rhythm:0,saga:'',deeds:{},powers:[]});
+const runeNames=['Смерть','Тяжесть','Скорлупа','Даль','Звук','Пара','Корни','Кора','Защита','Шаг','Ветер','Рождение','Тень','Разум','Чувство','Особое'];
+const runeEffects=['Кость урона на шаг выше; игнорирует броню.','Кость урона на шаг выше; громоздкий; эффективен против сооружений.','При прямом уроне доставляет жидкость.','Атака на расстоянии.','Прямой урон по ВОЛ; ранит бестелесных.','У тебя их два.','Прямой урон по ЛОВ; при ранении сбивает или ошеломляет.','+1 брони; громоздкий.','+1 брони против конкретной угрозы.','Даёт способ передвижения.','Убирает метку громоздкий.','Переключается между типами.','Складывается или прячется.','Обладает собственной волей.','Ощущает нечто конкретное или даёт особое восприятие.','Уникальное качество или способность.'];
+const traits=['Миниатюрный','Без костей','Летающий','Яростный','Быстрый','Стойкий','Обострённые чувства','Разумный','Большой','Особый','Снежное зрение','Мимикрия','Кровавый голод'];
+const traitEffects=['Очень маленький; легко спрятаться; +3 HP.','Помещается почти где угодно; +3 HP.','Может летать.','Естественное оружие d10.','+1 броня, +2 ЛОВ.','+2 брони.','Обострённые зрение, слух и обоняние.','ВОЛ человеческой формы; способен говорить.','+2 СИЛ, +4 слота в звериной форме.','Опиши свою способность.','Видит сквозь Метель как днём.','Может копировать любые звуки.','Убийство человека восстанавливает 1d6 HP.'];
+const words={elements:['Воздух','Огонь','Земля','Вода','Время','Пространство'],verbs:['Улучшить','Ухудшить','Сдвинуть','Создать','Уничтожить'],subjects:['Объект','Существо','Элемент']};
+const blankForm=()=>({name:'',str:16,dex:10,wil:7,hp:3,maxHp:3,armor:0,attack:'d8',capacity:10,traits:[],humanTraits:[],notes:''});
+const blankPaths=()=>({smithInitialized:false,forms:[],activeForm:-1,known:{elements:[],verbs:[],subjects:[]},notes:[]});
+function normalizePathData(c) {
+    const obj=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{};
+    const string=v=>typeof v==='string'?v:'';
+    const x=obj(c.constructors), known=obj(x.known), safe=blankPaths();
+    safe.smithInitialized=x.smithInitialized===true;
+    safe.forms=(Array.isArray(x.forms)?x.forms:[]).slice(0,2).map(raw=>{
+        const f=obj(raw), base=blankForm();
+        for(const key of ['name','attack','notes'])base[key]=typeof f[key]==='string'?f[key]:base[key];
+        for(const key of ['str','dex','wil','hp','maxHp','armor','capacity'])if(Number.isFinite(f[key]))base[key]=f[key];
+        base.traits=(Array.isArray(f.traits)?f.traits:[]).filter(t=>traits.includes(t));
+        base.humanTraits=(Array.isArray(f.humanTraits)?f.humanTraits:[]).filter(t=>base.traits.includes(t));
+        return base;
+    });
+    safe.activeForm=Number.isInteger(x.activeForm)&&x.activeForm>=0&&x.activeForm<safe.forms.length?x.activeForm:-1;
+    for(const key of Object.keys(words))safe.known[key]=(Array.isArray(known[key])?known[key]:[]).filter(w=>words[key].includes(w));
+    safe.notes=(Array.isArray(x.notes)?x.notes:[]).map(raw=>{const n=obj(raw),out={};for(const key of ['name','element','verb','subject1','subject2','medium','effect','condition','synergy'])out[key]=string(n[key]);return out;});
+    c.constructors=safe;
+    c.gear.forEach(it=>{
+        it.craftType=['Обычное','Хрупкое','Мастерское'].includes(it.craftType)?it.craftType:'Обычное';
+        it.craftState=['Исправно','Повреждено','Сломано'].includes(it.craftState)?it.craftState:'Исправно';
+        it.runes=(Array.isArray(it.runes)?it.runes:[]).map(raw=>{const r=obj(raw);return {name:runeNames.includes(r.name)?r.name:'Особое',detail:string(r.detail)};});
+    });
+    return c;
+}
+function beastStats(character, form) {
+    const has=trait=>form.traits.includes(trait);
+    const bonusHp=(has('Миниатюрный')?3:0)+(has('Без костей')?3:0);
+    return {
+        str:form.str+(has('Большой')?2:0),
+        dex:form.dex+(has('Быстрый')?2:0),
+        wil:has('Разумный')?character.wil:form.wil,
+        hp:form.hp, maxHp:form.maxHp+bonusHp,
+        armor:form.armor+(has('Быстрый')?1:0)+(has('Стойкий')?2:0),
+        capacity:form.capacity+(has('Большой')?4:0),
+        attack:has('Яростный')?'d10':form.attack
+    };
+}
+function pathScreen() {
+    const c=state.people[state.active], p='people.'+state.active, x=c.constructors;
+    const back=button('← К листу','pathScreen','');
+    if(screen==='smith') {
+        return `<div class="page-head"><h1>Мастерская Кузнеца</h1>${back}</div>${card('Мастерские вещи',`${x.smithInitialized?'':`${button('Добавить три мастерские вещи','smithStart','',true)}<p class="muted">Оружие d6, броня +1 и инструмент с руной. Названия и руны можно изменить.</p>`}${c.gear.length?c.gear.map((it,i)=>{
+            const ip=p+'.gear.'+i, runes=it.runes||[];
+            return `<details class="rule" id="smith-item-${i}"><summary>${esc(it.name||'Без названия')} · ${runes.length} рун</summary>
+            ${select('Изделие',ip+'.craftType',['Обычное','Хрупкое','Мастерское'])}${select('Состояние',ip+'.craftState',['Исправно','Повреждено','Сломано'])}
+            ${it.craftType==='Хрупкое'?button('Проверить хрупкость','fragile',i):''}${it.craftType==='Мастерское'&&it.craftState==='Сломано'?button('Вернуть исходное состояние','restoreCraft',i):''}
+            ${runes.map((r,j)=>`<div class="rule">${select('Руна',ip+'.runes.'+j+'.name',runeNames)}<p>${esc(runeEffects[runeNames.indexOf(r.name)]||'')}</p>${area('Свойство и уточнение',ip+'.runes.'+j+'.detail')}${button('Убрать руну','removeRune',i+'.'+j)}</div>`).join('')}
+            ${button('Добавить руну','addRune',i)}<p><small>Обычно одна руна на вещь. Время, материалы и освоенные способности могут менять это ограничение.</small></p></details>`;
+        }).join(''):'<p>В инвентаре пока нет вещей.</p>'}`)}`;
+    }
+    if(screen==='beast') {
+        return `<div class="page-head"><h1>Звериные формы</h1>${back}</div>${x.forms.map((f,i)=>{
+            const fp=p+'.constructors.forms.'+i;
+            const effective=beastStats(c,f);
+            return card(f.name?esc(f.name):'Звериная форма '+(i+1),`<div class="row">${button(x.activeForm===i?'В облике зверя':'Превратиться','beastActive',i,x.activeForm===i)}${x.activeForm===i?button('Человеческий облик','beastActive',-1):''}</div>
+            ${field('Название формы',fp+'.name')}<h3>Показатели с учётом Черт</h3><p>СИЛ ${effective.str} · ЛОВ ${effective.dex} · ВОЛ ${effective.wil} · HP ${effective.hp} / ${effective.maxHp} · Броня ${effective.armor} · Слоты ${effective.capacity} · Атака ${esc(effective.attack)}</p>
+            <details class="rule" id="beast-stats-${i}"><summary>Изменить показатели</summary><p><small>Укажи базовые характеристики и текущие HP. Бонусы Черт прибавляются к максимуму HP и другим показателям. Если ты уже вписал бонус вручную, скорректируй базовое значение.</small></p><div class="stats">${[['СИЛ баз.','str'],['ЛОВ баз.','dex'],['ВОЛ баз.','wil'],['HP сейчас','hp'],['HP макс. баз.','maxHp'],['Броня баз.','armor'],['Слоты баз.','capacity']].map(([label,key])=>field(label,fp+'.'+key,0,999)).join('')}</div>${field('Естественное оружие',fp+'.attack')}</details>
+            <p><small>При создании формы выбери основную физическую характеристику. Она получит 16, вторая — 3d6, ВОЛ — 3d4. Кнопки перебрасывают все три характеристики.</small></p>
+            <div class="row">${button('СИЛ 16 · бросить ЛОВ и ВОЛ','beastGenerate',i+'.str')}${button('ЛОВ 16 · бросить СИЛ и ВОЛ','beastGenerate',i+'.dex')}</div>
+            ${f.traits.includes('Разумный')?`<p>Черта «Разумный»: для спасбросков используется ВОЛ персонажа — <strong>${c.wil}</strong>.</p>`:''}
+            <div class="row">${['str','dex','wil'].map(a=>button('Спасбросок '+({str:'СИЛ',dex:'ЛОВ',wil:'ВОЛ'}[a]),'beastSave',i+'.'+a)).join('')}</div>
+            <h3>Черты · ${f.traits.length} / ${c.powers.includes(0)?5:3}</h3>${traits.map((t,ti)=>ti>=10&&!c.powers.includes(2)&&!f.traits.includes(t)?'':`<label class="trait-choice"><input type="checkbox" data-beast="${i}" data-trait="${esc(t)}" ${f.traits.includes(t)?'checked':''}> <strong>${esc(t)}</strong> · ${esc(traitEffects[ti])}</label>`).join('')}
+            ${c.powers.includes(1)?`<h3>Черты в человеческом облике</h3>${f.traits.map(t=>`<label class="trait-choice"><input type="checkbox" data-human="${i}" data-trait="${esc(t)}" ${f.humanTraits.includes(t)?'checked':''}> ${esc(t)}</label>`).join('')}`:''}
+            ${area('Описание, особые черты и изменения',fp+'.notes')}<p><small>HP формы и снаряжение учитываются по решению ведущего.</small></p>${button('Удалить форму','removeForm',i)}`);
+        }).join('<div style="height:16px"></div>')}${x.forms.length<(c.powers.includes(4)?2:1)?`<p>${button('Создать форму','addForm','',true)}</p>`:''}`;
+    }
+    return `<div class="page-head"><h1>Ноты Скальда</h1>${back}</div>${card('Известные компоненты',`${Object.entries(words).map(([type,list])=>`<div class="rule"><h3>${{elements:'Стихии',verbs:'Глаголы',subjects:'Подлежащие'}[type]}</h3><div class="row">${list.map(word=>`<label><input type="checkbox" data-word="${type}" data-value="${esc(word)}" ${x.known[type].includes(word)?'checked':''}> ${esc(word)}</label>`).join('')}</div></div>`).join('')}<p><small>В начале выбери по два компонента каждого вида. Способности могут расширять список.</small></p>`)}
+    <div style="height:16px"></div>${card('Запомненные Ноты',`<p>${x.notes.length} / ${1+c.powers.length} · мест в памяти</p>${x.notes.map((n,i)=>{
+        const np=p+'.constructors.notes.'+i;
+        return `<details class="rule" id="note-${i}" open><summary>${esc(n.name||'Новая Нота')}</summary>${field('Название',np+'.name')}${select('Стихия',np+'.element',['',...new Set([...x.known.elements,...(n.element?[n.element]:[])])])}${select('Глагол',np+'.verb',['',...new Set([...x.known.verbs,...(n.verb?[n.verb]:[])])])}${select('Первое подлежащее',np+'.subject1',['',...new Set([...x.known.subjects,...(n.subject1?[n.subject1]:[])])])}${select('Второе подлежащее',np+'.subject2',['',...new Set([...x.known.subjects,...(n.subject2?[n.subject2]:[])])])}${field('Носитель',np+'.medium')}${area('Желаемый эффект',np+'.effect')}${c.powers.includes(1)?area('Условие задержанной Ноты',np+'.condition'):''}${c.powers.includes(3)?area('Союз И, дополнительные компоненты и Мелодия',np+'.synergy'):''}${button('Забыть Ноту','removeNote',i)}</details>`;
+    }).join('')}${button('Создать Ноту','addNote','',true)}<p><small>Эффект Ноты согласуется с ведущим.</small></p>`)}`;
+}
+
+const character = () => ({name:'',origin:'',kind:'Кайга',background:'',str:10,dex:10,wil:10,hp:3,maxHp:3,age:30,coins:0,fatigue:0,capacity:10,gear:[],notes:'',choices:['',''],path:'',powerNotes:'',rhythm:0,saga:'',deeds:{},powers:[],constructors:blankPaths()});
 const initial = () => ({version:1, people:[], active:0, ship:{name:'',speed:15,capacity:10,hull:12,maxHull:12,supplies:0,cargo:[],damage:[],notes:''}, crew:{type:'Пираты (Нажива)',name:'',hp:6,str:10,dex:10,wil:10,notes:''}, sea:{day:1,watch:0,started:false,supplied:false,weather:'Умеренный ветер',route:'',length:0,progress:0,event:'',action:'Плавание',fast:false,blocked:false,notes:'',log:[]}});
 const key = 'kaiga.campaign.v1';
 const draftKey='kaiga.character-draft.v1';
 let currentDraftKey=draftKey;
 let state=initial(), mode='people', search='', lastDamage='', lastSave='';
-let draft=null, creating=false, creationStep=0, ruleCategory='Мир', ruleTarget=null, undo=null;
+let draft=null, creating=false, creationStep=0, ruleCategory='Мир', ruleTarget=null, undo=null, screen='';
 try {
     const saved = localStorage.getItem(key);
     if (saved) state = load(JSON.parse(saved));
@@ -74,6 +154,9 @@ function importItems(items) {
         }
         const entry={name:item.name,slots:item.slots,notes:typeof item.notes==='string'?item.notes:''};
         if(typeof item.weaponDamage==='string')entry.weaponDamage=item.weaponDamage;
+        if(typeof item.craftType==='string')entry.craftType=item.craftType;
+        if(typeof item.craftState==='string')entry.craftState=item.craftState;
+        if(Array.isArray(item.runes))entry.runes=item.runes;
         if(Number.isInteger(item.charges)&&item.charges>=0)entry.charges=item.charges;
         else if(item.charges===null)entry.charges=null;
         return entry;
@@ -98,7 +181,8 @@ function load(value) {
         if(c.origin&&!Object.hasOwn(data.names,c.origin))c.origin='';
         if(c.saga&&!Object.hasOwn(data.sagas,c.saga))c.saga='';
         if(c.path&&!Object.hasOwn(data.paths,c.path))c.path='';
-        return c;
+        c.constructors=p.constructors;
+        return normalizePathData(c);
     });
     const ship={...restoreDefaults(base.ship,value.ship),cargo:importItems(value.ship.cargo),damage:value.ship.damage.filter(x=>typeof x==='string')};
     const crew=restoreDefaults(base.crew,value.crew);
@@ -172,7 +256,9 @@ function inventory(path,capacity,extra=0,characterSheet=false) {
     const items=get(path), used=items.reduce((a,i)=>a+i.slots,extra);
     const counter=characterSheet?path.replace(/gear$/,'capacity')+'|'+path.replace(/gear$/,'fatigue'):'ship.capacity|ship.supplies';
     return `<p data-counter="${path}|${counter}" class="${used>capacity?'warn':''}"><b>${used} / ${capacity}</b> слотов<span>${used>capacity?' · перегрузка':''}</span></p>
-        ${items.length?items.map((entry,i)=>{
+        ${characterSheet?'<h3>Снаряжение</h3>':''}
+        ${items.some(entry=>!characterSheet||entry.slots!==0)?items.map((entry,i)=>{
+            if(characterSheet&&entry.slots===0)return '';
             const binding=path+'.'+i;
             const damage=entry.weaponDamage??damageFromName(entry.name);
             const charges=Number.isInteger(entry.charges)&&entry.charges>=0?entry.charges:null;
@@ -189,7 +275,22 @@ function inventory(path,capacity,extra=0,characterSheet=false) {
             <label>Заряды<input type="number" min="0" max="999" data-bind="${binding}.charges" placeholder="Без счётчика" value="${charges??''}"></label>
             </div></details><div data-item-action>${itemAction(binding,charges)}</div></div>`;
         }).join(''):'<p class="muted">Предметов пока нет.</p>'}
-        ${button('Добавить предмет','addItem',path)}`;
+        ${button('Добавить предмет','addItem',path)}
+        ${characterSheet?`<div class="rule"><h3>Малые вещи</h3><p class="muted">Не занимают слоты.</p>
+        ${items.some(entry=>entry.slots===0)?items.map((entry,i)=>{
+            if(entry.slots!==0)return '';
+            const binding=path+'.'+i;
+            const charges=Number.isInteger(entry.charges)&&entry.charges>=0?entry.charges:null;
+            return `<div class="inventory-item quick-item" id="${path}-${i}"><details id="item-${path}-${i}">
+            <summary><span data-item-name>${esc(entry.name||'Новая малая вещь')}</span> <small data-item-meta>${esc(itemMeta(entry))}</small></summary>
+            <div class="item"><input aria-label="Малая вещь ${i+1}" data-bind="${binding}.name" value="${esc(entry.name)}">
+            <input type="number" min="0" max="200" aria-label="Слоты вещи ${i+1}" data-bind="${binding}.slots" value="0">
+            ${button('Убрать','removeItem',binding)}
+            <textarea aria-label="Свойства вещи ${i+1}" placeholder="Свойства и состояние" data-bind="${binding}.notes">${esc(entry.notes)}</textarea></div>
+            <div class="item-properties"><label>Урон<input data-bind="${binding}.weaponDamage" placeholder="Например, d6" value="${esc(entry.weaponDamage??damageFromName(entry.name))}"></label>
+            <label>Заряды<input type="number" min="0" max="999" data-bind="${binding}.charges" placeholder="Без счётчика" value="${charges??''}"></label></div></details><div data-item-action>${itemAction(binding,charges)}</div></div>`;
+        }).join(''):'<p class="muted">Малых вещей пока нет.</p>'}
+        ${button('Добавить малую вещь','addSmall',path)}</div>`:''}`;
 }
 function itemMeta(entry,damage=entry.weaponDamage??damageFromName(entry.name),charges=entry.charges) {
     return [`· ${entry.slots} сл.`,damage&&`урон ${damage}`,Number.isInteger(charges)?`заряды ${charges}`:''].filter(Boolean).join(' · ');
@@ -199,7 +300,7 @@ function itemAction(path,charges) {
     return charges>0?button('Потратить заряд','spendCharge',path):'<small>Нет зарядов</small>';
 }
 function item(name) {
-    return {name:clean(name),slots:/\*мал(ый|ая|ое)\*/i.test(name)?0:/громоздк/i.test(name)?2:1,notes:'',charges:chargesFromText(name)};
+    return {name:clean(name),slots:/\*мал(ый|ая|ое)\*/i.test(name)?0:/громоздк/i.test(name)?2:1,notes:'',charges:chargesFromText(name),craftType:'Обычное',craftState:'Исправно',runes:[]};
 }
 const abilityName = text => text.match(/\*\*(.+?)\*\*/)?.[1].replace(/[:.]+$/,'') || 'Способность';
 const rulesLink = (title,label) => {
@@ -275,6 +376,7 @@ function gallery() {
 }
 function people() {
     if(creating)return creation();
+    if(screen&&state.people[state.active])return pathScreen();
     if(!state.people.length) {
         return card('Персонажи',`<p>Создай первого персонажа или открой сохранённую кампанию.</p>
         <div class="row">${newPersonButton(true)}${button('Импортировать сохранение','importCampaign')}</div>`,'empty-sheet');
@@ -287,6 +389,7 @@ function people() {
     <section class="sheet-overview" aria-label="Состояние персонажа">
     <h1 id="characterTitle" tabindex="-1">${esc(c.name||'Без имени')}</h1>
     ${c.background?`<p class="sheet-background">${esc(c.background)}</p>`:''}
+    ${c.path==='Плоть: Оборотень'&&c.constructors.activeForm>=0?`<p class="sheet-background">Сейчас звериная форма · ${esc(c.constructors.forms[c.constructors.activeForm].name||'без названия')} ${button('Открыть форму','pathScreen','beast')}</p>`:''}
     <div class="sheet-vitals">
         <div class="hp-group"><label for="currentHp">HP</label><div class="hp-controls"><button data-action="hp" data-arg="-1" aria-label="Уменьшить HP на 1">−</button><input id="currentHp" aria-label="Текущие HP" type="number" min="0" max="99" data-bind="${p}.hp" value="${c.hp}"><span id="maxHp">/ ${c.maxHp}</span><button data-action="hp" data-arg="1" aria-label="Увеличить HP на 1">+</button></div></div>
         ${field('Усталость',p+'.fatigue',0,100)}
@@ -314,6 +417,7 @@ function people() {
     <p>${rulesLink('Саги','Правила Саг')}</p></details>`)}
     ${card('Путь Отмеченного',`
     ${currentPath?`<p><strong>${esc(c.path)}</strong></p><details class="rule" id="power-base"><summary>Базовая способность</summary><div class="read">${md(currentPath.intro)}</div></details>
+    ${['Знак: Кузнец','Плоть: Оборотень','Память: Скальд'].includes(c.path)?button({'Знак: Кузнец':'Открыть мастерскую','Плоть: Оборотень':'Открыть звериную форму','Память: Скальд':'Открыть Ноты'}[c.path],'pathScreen',{'Знак: Кузнец':'smith','Плоть: Оборотень':'beast','Память: Скальд':'skald'}[c.path],true):''}
     ${area(pathNotesLabel(c.path),p+'.powerNotes')}
     ${abilities.map((ability,i)=>c.powers.includes(i)?`<details class="rule" id="learned-${i}"><summary>${esc(abilityName(ability))}</summary><div class="read">${md(ability)}</div></details>`:'').join('')}`:''}
     <details id="power-catalog" class="rule"><summary>${currentPath?'Освоить способности':'Выбрать Путь'}</summary>
@@ -366,7 +470,7 @@ const pages={people:['Лист',people],gallery:['Галерея',gallery],ship:
 function render() {
     const main=el('main');
     const open=new Set(Array.from(main.querySelectorAll('details[id][open]'),node=>node.id));
-    const view=mode==='people'?mode+(creating?'draft'+creationStep:state.active):mode;
+    const view=mode==='people'?mode+(creating?'draft'+creationStep:state.active+screen):mode;
     const same=main.dataset.view===view;
     const focused=document.activeElement;
     const focusKey=focused?.id||focused?.dataset.bind;
@@ -425,6 +529,30 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
     const input=e.target, path=input.dataset.bind;
+    if(input.dataset.beast!==undefined||input.dataset.human!==undefined||input.dataset.word) {
+        const c=state.people[state.active], x=c.constructors;
+        let list, value=input.dataset.trait||input.dataset.value, limit=Infinity;
+        if(input.dataset.word)list=x.known[input.dataset.word];
+        else {
+            const form=x.forms[Number(input.dataset.beast??input.dataset.human)];
+            if(input.dataset.human!==undefined){list=form.humanTraits;limit=2;}
+            else {list=form.traits;limit=c.powers.includes(0)?5:3;}
+        }
+        if(input.checked&&!list.includes(value)) {
+            if(list.length>=limit){input.checked=false;notify('Достигнут предел выбранных Черт.');return;}
+            list.push(value);
+            if(input.dataset.beast!==undefined&&['Миниатюрный','Без костей'].includes(value))x.forms[Number(input.dataset.beast)].hp+=3;
+        } else if(!input.checked) {
+            const index=list.indexOf(value);
+            if(index>=0)list.splice(index,1);
+            if(input.dataset.beast!==undefined) {
+                const form=x.forms[Number(input.dataset.beast)];
+                if(index>=0&&['Миниатюрный','Без костей'].includes(value))form.hp=Math.max(0,Math.min(form.hp-3,beastStats(c,form).maxHp));
+                form.humanTraits=form.humanTraits.filter(t=>t!==value);
+            }
+        }
+        save();render();return;
+    }
     if(input.id==='person') {
         state.active=Number(input.value);
         lastSave='';
@@ -438,7 +566,7 @@ document.addEventListener('change',e=>{
         set(path,input.type==='checkbox'?input.checked:input.value);
         if(path===p+'.kind')set(p+'.background','');
         if([p+'.kind',p+'.background'].includes(path))set(p+'.choices',['','']);
-        if(path===p+'.path')set(p+'.powers',[]);
+        if(path===p+'.path'){set(p+'.powers',[]);screen='';}
         if(path===p+'.saga') {
             clearDeedUndo(state.people[state.active]);
             set(p+'.deeds',{});
@@ -448,6 +576,9 @@ document.addEventListener('change',e=>{
         render();
     } else {
         if(input.type==='number'&&(!input.validity.valid||(!input.value&&!path.endsWith('.charges'))))input.value=get(path)??'';
+        if(path.startsWith(p+'.constructors.forms.')&&['str','dex','wil','hp','maxHp','armor','capacity','attack','name'].includes(path.split('.').at(-1))) {
+            render();return;
+        }
         if(path===p+'.name'&&el('person')) {
             el('person').selectedOptions[0].textContent=input.value||'Без имени '+(state.active+1);
             el('characterTitle').textContent=input.value||'Без имени';
@@ -465,6 +596,12 @@ document.addEventListener('change',e=>{
             if(display)display.textContent=get(path);
         }
         if(path==='ship.hull')el('shipSinking').hidden=get(path)!==0;
+        if(property==='slots'&&path.startsWith(p+'.gear.')) {
+            render();
+            const updated=el(path.slice(0,path.lastIndexOf('.')).replace(/\.(\d+)$/,'-$1'));
+            if(updated)updated.querySelector('details').open=true;
+            return;
+        }
         const entry=input.closest('.inventory-item');
         if(entry) {
             entry.querySelector('[data-item-name]').textContent=entry.querySelector('input').value||'Новый предмет';
@@ -504,6 +641,7 @@ document.addEventListener('click',e=>{
     const checkSave=(limit)=>{const roll=dice(20);notify(`d20 = ${roll} · ${roll<=limit?'успех':'провал'} (порог ${limit})`);};
     switch(action) {
         case 'navigate':
+            screen='';
             if(creating&&arg!=='people') {
                 creating=false;
                 saveDraft();
@@ -531,6 +669,7 @@ document.addEventListener('click',e=>{
             const index=Number(arg);
             if(!state.people[index])return;
             state.active=index;
+            screen='';
             lastSave='';
             mode='people';
             save();
@@ -589,6 +728,35 @@ document.addEventListener('click',e=>{
             notify('Персонаж создан.');
             break;
         }
+        case 'pathScreen': screen=arg;window.scrollTo(0,0);break;
+        case 'smithStart': {
+            if(c.constructors.smithInitialized)return;
+            c.gear.push({...item('Мастерское оружие (d6)'),craftType:'Мастерское',craftState:'Исправно',runes:[]}, {...item('Мастерская броня (+1)'),craftType:'Мастерское',craftState:'Исправно',runes:[]}, {...item('Мастерский инструмент'),craftType:'Мастерское',craftState:'Исправно',runes:[{name:'Особое',detail:''}]});
+            c.constructors.smithInitialized=true;notify('Добавлены три вещи. Распредели три дополнительные руны.');break;
+        }
+        case 'addRune': c.gear[Number(arg)].runes.push({name:'Особое',detail:''});break;
+        case 'removeRune': {const [i,j]=arg.split('.').map(Number);c.gear[i].runes.splice(j,1);break;}
+        case 'fragile': {const it=c.gear[Number(arg)];if(it.craftState==='Сломано'){notify('Предмет уже сломан.');return;}const roll=dice(6);if(roll===1||it.craftState==='Повреждено')it.craftState='Сломано';else if(roll<=3)it.craftState='Повреждено';notify('d6 = '+roll+' · '+it.craftState);break;}
+        case 'restoreCraft': c.gear[Number(arg)].craftState='Исправно';break;
+        case 'addForm': if(c.constructors.forms.length<(c.powers.includes(4)?2:1))c.constructors.forms.push(blankForm());break;
+        case 'removeForm': {const i=Number(arg);if(!confirm('Удалить эту форму?'))return;c.constructors.forms.splice(i,1);if(c.constructors.activeForm===i)c.constructors.activeForm=-1;else if(c.constructors.activeForm>i)c.constructors.activeForm--;break;}
+        case 'beastActive': c.constructors.activeForm=Number(arg);break;
+        case 'beastGenerate': {
+            const [index,primary]=arg.split('.'), f=c.constructors.forms[Number(index)];
+            if(!f||!['str','dex'].includes(primary))return;
+            if(!confirm('Перебросить характеристики этой формы? Текущие СИЛ, ЛОВ и ВОЛ будут заменены.'))return;
+            f.wil=sum(3,4);
+            f[primary]=16;
+            f[primary==='str'?'dex':'str']=sum(3,6);
+            notify('Характеристики брошены. Учти изменения от выбранных Черт.');
+            break;
+        }
+        case 'beastSave': {const [i,a]=arg.split('.'), form=c.constructors.forms[Number(i)];if(!form||!['str','dex','wil'].includes(a))return;const limit=beastStats(c,form)[a], roll=dice(20);notify('d20 = '+roll+' · '+(roll<=limit?'успех':'провал')+' (порог '+limit+')');return;}
+        case 'addNote': {
+            if(c.constructors.notes.length>=1+c.powers.length){notify('Память заполнена. Сначала забудь одну из Нот.');return;}
+            c.constructors.notes.push({name:'',element:'',verb:'',subject1:'',subject2:'',medium:'',effect:'',condition:'',synergy:''});break;
+        }
+        case 'removeNote': if(confirm('Забыть эту Ноту?'))c.constructors.notes.splice(Number(arg),1);break;
         case 'roll': notify('d'+arg+' = '+dice(Number(arg))); return;
         case 'hp': c.hp=Math.max(0,Math.min(Math.max(c.hp,c.maxHp),c.hp+Number(arg))); break;
         case 'savePerson': {
@@ -616,9 +784,12 @@ document.addEventListener('click',e=>{
             c.background=options[dice(options.length)-1]; c.choices=['','']; break;
         }
         case 'rollTable': c.choices[Number(arg)]=String(dice(bg.tables[Number(arg)].rows.length)); break;
+        case 'addSmall':
         case 'addItem': {
             const items=get(arg);
-            items.push(item(''));
+            const added=item('');
+            if(action==='addSmall')added.slots=0;
+            items.push(added);
             save(); render();
             const entry=el(arg+'-'+(items.length-1));
             entry.querySelector('details').open=true;
